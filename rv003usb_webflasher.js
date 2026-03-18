@@ -164,11 +164,17 @@ async function rv003usb_webflasher(uint8arraycontent, status_callback) {
 		let retries = 0
 		while(1) {
 			try {
-				await device.sendFeatureReport(command[0], command.slice(1));
+        await device.controlTransferOut({
+          requestType: 'class',
+          recipient: 'interface',
+          request: 0x09, // SET_REPORT
+          value: 0x0300 | command[0],
+          index: 0
+        }, command.slice(1));
 				break
 			} catch (error) {
 				if(retries++ > 10) {
-					console.error("sendFeatureReport retries exceeded!")
+					console.error("controlTransferOut retries exceeded!", error)
 					return null
 				}
 			}
@@ -183,8 +189,19 @@ async function rv003usb_webflasher(uint8arraycontent, status_callback) {
 		let response = null
 		while(1) {
 			try {
-				let dataview = await device.receiveFeatureReport(command[0])
-				response = dataview_to_uint8array(dataview)
+        let transferResult = await device.controlTranferIn({
+          requestType: 'class',
+          recipient: 'interface',
+          request: 0x01, // GET_REPORT
+          value: 0x0300 | command[0],
+          index: 0
+        }, command.length - 1);
+        let responseData = new Uint8Array(transferResult.data.buffer);;
+
+        response = new Uint8Array(responseData.length + 1);
+        response[0] = command[0];
+        response.set(responseData, 1);
+
 				if(response.byteLength == command.byteLength && response[1] == 0xff) {
 					break;
 				} else if(timeout++ > 20) {
@@ -345,11 +362,14 @@ async function rv003usb_webflasher(uint8arraycontent, status_callback) {
 	status_callback({step: 1, offset:0, size:image_content.byteLength})
 	let device = null
 	try {
-		device = await navigator.hid.requestDevice({ filters: [{ vendorId: USB_VID, productId: USB_PID }] })
-		device = device[0]
-		await device.open()
+		device = await navigator.usb.requestDevice({ filters: [{ vendorId: USB_VID, productId: USB_PID }] })
+    await device.open();
+    if (device.configuration === null) {
+      awiat device.selectConfiguration(1);
+    }
+    await device.claimInterface(0);
 	} catch (error) {
-		console.error("device.open() failed")
+		console.error("device.open() failed", error)
 		return null
 	}
 
